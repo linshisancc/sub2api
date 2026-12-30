@@ -250,9 +250,9 @@ func TestResolveOpenAIForwardMappedModels_CompactMappingPrecedence(t *testing.T)
 			name: "non-compact uses ordinary mapping",
 			account: &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth,
 				Credentials: conflictingMappings},
-			// billing 按映射值 gpt-5.4；ChatGPT OAuth 出站退役替换为 gpt-5.6-terra。
+			// billing 按映射值 gpt-5.4；ChatGPT OAuth 出站退役替换为 gpt-6.1-terra。
 			wantBilling:  "gpt-5.4",
-			wantUpstream: "gpt-5.6-terra",
+			wantUpstream: "gpt-6.1-terra",
 		},
 		{
 			name: "compact falls back to ordinary mapped model",
@@ -296,6 +296,40 @@ func TestResolveOpenAIForwardMappedModels_CompactMappingPrecedence(t *testing.T)
 	}
 }
 
+func TestRetiredCodexModelsOnlyChangeUpstream(t *testing.T) {
+	for _, tc := range []struct{ requested, successor string }{
+		{"gpt-5.4", "gpt-6.1-terra"},
+		{"gpt-5.6-terra", "gpt-6.1-terra"},
+		{"gpt-5.6-sol", "gpt-6.2-sol"},
+		{"gpt-5.6-luna", "gpt-5.6-luna"},
+	} {
+		t.Run(tc.requested, func(t *testing.T) {
+			for _, route := range []struct {
+				accountType string
+				passthrough bool
+				want        string
+			}{
+				{AccountTypeOAuth, false, tc.successor},
+				{AccountTypeSetupToken, false, tc.successor},
+				{AccountTypeAPIKey, false, tc.requested},
+				{AccountTypeOAuth, true, tc.requested},
+			} {
+				account := &Account{Platform: PlatformOpenAI, Type: route.accountType,
+					Extra:       map[string]any{"openai_passthrough": route.passthrough},
+					Credentials: map[string]any{"compact_model_mapping": map[string]any{"alias": tc.requested}},
+				}
+				billing, upstream := resolveOpenAIForwardMappedModels(account, tc.requested, false)
+				if billing != tc.requested || upstream != route.want {
+					t.Errorf("%s passthrough=%t: billing=%q upstream=%q, want %q and %q", route.accountType, route.passthrough, billing, upstream, tc.requested, route.want)
+				}
+				if got := resolveOpenAIAccountUpstreamModelForRequest(account, "alias", true); got != route.want {
+					t.Errorf("%s passthrough=%t: compact model=%q, want %q", route.accountType, route.passthrough, got, route.want)
+				}
+			}
+		})
+	}
+}
+
 func TestCanonicalOpenAIAccountSchedulingModelMatchesForwardSemantics(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -307,7 +341,7 @@ func TestCanonicalOpenAIAccountSchedulingModelMatchesForwardSemantics(t *testing
 			name:    "OpenAI OAuth applies Codex alias normalization",
 			account: &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth},
 			model:   "gpt-5.6",
-			want:    "gpt-5.6-sol",
+			want:    "gpt-6.2-sol",
 		},
 		{
 			name: "OpenAI passthrough ignores ordinary account mapping",
@@ -374,13 +408,13 @@ func TestNormalizeOpenAIModelForUpstream(t *testing.T) {
 			name:    "oauth routes bare GPT-5.6 alias to Sol",
 			account: &Account{Type: AccountTypeOAuth},
 			model:   "gpt-5.6",
-			want:    "gpt-5.6-sol",
+			want:    "gpt-6.2-sol",
 		},
 		{
 			name:    "oauth routes provider-prefixed GPT-5.6 alias to Sol",
 			account: &Account{Type: AccountTypeOAuth},
 			model:   "openai/gpt-5.6",
-			want:    "gpt-5.6-sol",
+			want:    "gpt-6.2-sol",
 		},
 		{
 			name:    "oauth preserves unknown non codex model",
@@ -398,7 +432,7 @@ func TestNormalizeOpenAIModelForUpstream(t *testing.T) {
 			name:    "oauth maps retired gpt-5.4 codex alias to terra",
 			account: &Account{Type: AccountTypeOAuth},
 			model:   "gpt-5.4-high",
-			want:    "gpt-5.6-terra",
+			want:    "gpt-6.1-terra",
 		},
 		{
 			name:    "oauth maps retired gpt-5.4-mini to luna",
@@ -410,7 +444,7 @@ func TestNormalizeOpenAIModelForUpstream(t *testing.T) {
 			name:    "oauth folds compact-style gpt-5.4 name to terra",
 			account: &Account{Type: AccountTypeOAuth},
 			model:   "gpt-5.4-openai-compact",
-			want:    "gpt-5.6-terra",
+			want:    "gpt-6.1-terra",
 		},
 		{
 			name:    "apikey keeps retired model untouched",

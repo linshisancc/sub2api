@@ -694,7 +694,7 @@ func TestForwardOpenAICodexVideoReadFullLoop(t *testing.T) {
 	require.Equal(t, chatgptCodexURL, reqs[3].url)
 	require.Equal(t, "chatgpt.com", reqs[3].host)
 	// The fork maps retired ChatGPT Codex models to their successor on OAuth requests.
-	require.Equal(t, "gpt-5.6-terra", gjson.GetBytes(reqs[3].body, "model").String())
+	require.Equal(t, "gpt-6.1-terra", gjson.GetBytes(reqs[3].body, "model").String())
 	require.False(t, gjson.GetBytes(reqs[3].body, "store").Bool())
 	require.True(t, gjson.GetBytes(reqs[3].body, "stream").Bool())
 	require.Equal(t, "function", gjson.GetBytes(reqs[3].body, "tools.0.type").String())
@@ -708,7 +708,7 @@ func TestForwardOpenAICodexVideoReadFullLoop(t *testing.T) {
 
 	// Request 8: Turn 2 Codex OAuth inference request includes encrypted reasoning and function_call_output frames.
 	require.Equal(t, chatgptCodexURL, reqs[8].url)
-	require.Equal(t, "gpt-5.6-terra", gjson.GetBytes(reqs[8].body, "model").String())
+	require.Equal(t, "gpt-6.1-terra", gjson.GetBytes(reqs[8].body, "model").String())
 	require.Contains(t, string(reqs[8].body), "enc_turn_1")
 	require.Contains(t, string(reqs[8].body), "data:image/png;base64,"+testVideoFrameBase64)
 

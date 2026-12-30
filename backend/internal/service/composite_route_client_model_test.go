@@ -121,7 +121,7 @@ func TestCompositeRouteRestoresPublicModelOnResponsesBridge(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	route := publicModelRoute()
 	route.TargetPlatform = PlatformOpenAI
-	route.UpstreamModel = "gpt-5.6-sol"
+	route.UpstreamModel = "gpt-6.2-sol"
 	for _, stream := range []bool{false, true} {
 		t.Run("stream="+strconv.FormatBool(stream), func(t *testing.T) {
 			client := []byte(`{"model":"public-model","max_tokens":16,"stream":` + strconv.FormatBool(stream) +

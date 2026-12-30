@@ -3,13 +3,18 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func mustDate(t *testing.T, s string) time.Time {
@@ -492,6 +497,48 @@ func newWarmupServiceForTest(settingRepo SettingRepository, accountRepo AccountR
 	}
 	svc.stopCtx, svc.stop = context.WithCancel(context.Background())
 	return svc
+}
+
+func TestWarmupOpenAIDefaultProbeModel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		accountType string
+		credentials map[string]any
+		wantModel   string
+	}{
+		{"ChatGPT", AccountTypeOAuth, map[string]any{"access_token": "test"}, "gpt-6.1-terra"},
+		{"API key", AccountTypeAPIKey, map[string]any{"api_key": "test"}, "gpt-5.4"},
+		{"account override", AccountTypeOAuth, map[string]any{
+			"access_token":  "test",
+			"model_mapping": map[string]any{"gpt-5.4": "gpt-6-luna"},
+		}, "gpt-6-luna"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accounts := []Account{{
+				ID: 1, Platform: PlatformOpenAI, Type: tc.accountType, Credentials: tc.credentials,
+				Status: StatusActive, Schedulable: true, Concurrency: 1,
+			}}
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(`data: {"type":"response.completed","response":{"output_text":"hi"}}` + "\n\n")),
+			}}
+			svc := &AccountWarmupService{
+				accountRepo: &warmupAccountStub{listResult: accounts},
+				accountTestSvc: &AccountTestService{
+					cfg:          &config.Config{},
+					accountRepo:  &snapshotUpdateAccountRepo{stubOpenAIAccountRepo: stubOpenAIAccountRepo{accounts: accounts}},
+					httpUpstream: upstream,
+				},
+			}
+
+			summary := svc.runOnce(context.Background(), &warmupConfig{platforms: []string{PlatformOpenAI}}, time.Now())
+			require.Empty(t, summary.Failures)
+			require.Len(t, summary.Successes, 1)
+			require.Len(t, upstream.requests, 1)
+			require.Equal(t, tc.wantModel, gjson.GetBytes(upstream.lastBody, "model").String())
+		})
+	}
 }
 
 func TestLoadConfig_DefaultPlatformsFollowAllowedQuotaPlatforms(t *testing.T) {

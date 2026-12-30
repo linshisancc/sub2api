@@ -137,7 +137,7 @@ func TestForwardAsAnthropic_UsesExactFableMessagesDispatchModel(t *testing.T) {
 	c.Request.Header.Set("Content-Type", "application/json")
 
 	upstreamBody := strings.Join([]string{
-		`data: {"type":"response.completed","response":{"id":"resp_fable","object":"response","model":"gpt-5.6-sol","status":"completed","output":[{"type":"message","id":"msg_fable","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}}`,
+		`data: {"type":"response.completed","response":{"id":"resp_fable","object":"response","model":"gpt-6.2-sol","status":"completed","output":[{"type":"message","id":"msg_fable","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}}`,
 		"",
 		"data: [DONE]",
 		"",
@@ -169,8 +169,8 @@ func TestForwardAsAnthropic_UsesExactFableMessagesDispatchModel(t *testing.T) {
 	require.NotNil(t, result)
 	require.Equal(t, "claude-fable-5", result.Model)
 	require.Equal(t, "gpt-5.6-sol", result.BillingModel)
-	require.Equal(t, "gpt-5.6-sol", result.UpstreamModel)
-	require.Equal(t, "gpt-5.6-sol", gjson.GetBytes(upstream.lastBody, "model").String())
+	require.Equal(t, "gpt-6.2-sol", result.UpstreamModel)
+	require.Equal(t, "gpt-6.2-sol", gjson.GetBytes(upstream.lastBody, "model").String())
 	require.NotContains(t, string(upstream.lastBody), "claude-fable-5")
 	require.Equal(t, "claude-fable-5", gjson.GetBytes(rec.Body.Bytes(), "model").String())
 }
@@ -220,16 +220,14 @@ func TestForwardAsAnthropic_NormalizesRoutingAndEffortForGpt54XHigh(t *testing.T
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, "gpt-5.4-xhigh", result.Model)
-	// ChatGPT OAuth 账号的 gpt-5.4 已在 Codex 边界退役，出站被替换为 gpt-5.6-terra；
-	// billing 仍按客户端请求的 gpt-5.4 计费。
-	require.Equal(t, "gpt-5.6-terra", result.UpstreamModel)
+	// 仅替换 Codex 出站模型，保留原计费模型。
+	require.Equal(t, "gpt-6.1-terra", result.UpstreamModel)
 	require.Equal(t, "gpt-5.4", result.BillingModel)
 	require.NotNil(t, result.ReasoningEffort)
-	// 出站模型被替换为 gpt-5.6-terra 后，按 openai_compat_model.go 既有语义
-	// （GPT-5.6 接受原始 max，而非转回 xhigh），effort 保持 max。
+	// GPT-6.1 Terra 支持原始 max。
 	require.Equal(t, "max", *result.ReasoningEffort)
 
-	require.Equal(t, "gpt-5.6-terra", gjson.GetBytes(upstream.lastBody, "model").String())
+	require.Equal(t, "gpt-6.1-terra", gjson.GetBytes(upstream.lastBody, "model").String())
 	require.Equal(t, "max", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "gpt-5.4-xhigh", gjson.GetBytes(rec.Body.Bytes(), "model").String())
@@ -266,7 +264,7 @@ func TestForwardAsAnthropic_PreservesMaxForFinalGPT56ResponsesModel(t *testing.T
 			model:         "sol",
 			defaultMapped: "gpt-5.6-terra",
 			effort:        "max",
-			wantModel:     "gpt-5.6-sol",
+			wantModel:     "gpt-6.2-sol",
 			wantEffort:    "max",
 		},
 		{
@@ -339,7 +337,7 @@ func TestForwardAsAnthropic_DisabledThinkingOverridesMaxForResponses(t *testing.
 		httpUpstream: upstream,
 		cfg:          &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{Enabled: false}}},
 	}
-	account := rawGPT56ResponsesOAuthAccount("sol", "gpt-5.6-sol")
+	account := rawGPT56ResponsesAPIKeyAccount("sol", "gpt-5.6-sol")
 
 	result, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
 	require.NoError(t, err)
@@ -348,6 +346,21 @@ func TestForwardAsAnthropic_DisabledThinkingOverridesMaxForResponses(t *testing.
 	require.Equal(t, "none", gjson.GetBytes(upstream.lastBody, "reasoning.effort").String())
 	require.NotNil(t, result.ReasoningEffort)
 	require.Equal(t, "none", *result.ReasoningEffort)
+}
+
+func TestForwardAsAnthropic_RetiredSolRejectsDisabledThinkingBeforeForward(t *testing.T) {
+	body := []byte(`{"model":"sol","max_tokens":16,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"disabled"},"output_config":{"effort":"max"}}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+	upstream := &httpUpstreamRecorder{}
+	svc := &OpenAIGatewayService{httpUpstream: upstream, cfg: &config.Config{}}
+	account := rawGPT56ResponsesOAuthAccount("sol", "gpt-5.6-sol")
+
+	_, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+	require.ErrorContains(t, err, `gpt-6.2-sol does not support reasoning effort "none"`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Empty(t, upstream.requests)
 }
 
 func rawGPT56ResponsesAPIKeyAccount(requestedModel, mappedModel string) *Account {
